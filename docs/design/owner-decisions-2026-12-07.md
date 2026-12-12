@@ -1,0 +1,112 @@
+# Owner decisions, 2026-12-07 (look and feel, menus)
+
+Answers to the polish proposal (`docs/design/research/2026-12-07-why-ms-photos-looks-better.md`)
+and the context-menu design (`docs/design/flows/context-menus.md`).
+
+| Topic | Decision |
+|---|---|
+| "Blur" | The owner means **Liquid Glass** (ADR 0008), not an OS window backdrop. No Mica/Acrylic for now. |
+| Iris accent | **Dropped.** Sapphire and Daylight go back to OpenCircle's own accents (`#38bdf8`, `#2563eb`). |
+| Spacing | **More gap** between the search bar and the two main cards; **more inner padding** in cards so text is cut (ellipsis/fade) before it reaches a card's edge. Page title: the proposed 28. |
+| Sidebar width | **Keep** as is. |
+| Group headings | **Keep UPPERCASE.** |
+| Menu rows for features not built yet | **Hidden**, not dimmed. |
+| Open with… | **One row** that opens the file in the OS default app (no app list yet). |
+| Glass in light vs dark themes | Initially by theme: **light themes → light glass, dark themes → dark glass.** Owner may revisit. |
+| Motion | **Approved:** retune the kit to `docs/design/motion.md` (soft, short, no bounce). |
+| Glass outside media (snapshot) | Explained to the owner; **waiting** for the answer. |
+| Tooltips | None on universally familiar controls (design spec §1.4). |
+| Viewer info panel | **Docked mode removed**; floating only. |
+
+## Later (owner, 2026-12-07)
+
+- **Now playing / current-media bar:** the owner dislikes the current docked bar inside the content
+  card and asks for a study of how popular players handle the current media (Spotify and others)
+  before redesigning it. The app reads as photo-first (like Immich / Google Photos); music and video
+  need their own fitting behaviour. Study done: `docs/design/research/2026-12-07-now-playing-behaviour.md` **Decided: option B** (owner): one floating Liquid Glass player — a pill for music, the same widget grown into a picture card for video, × closes it and leaves the page clean; the player page with full controls opens automatically for videos only; side panels (Up next, Info) float like the Viewer's Info panel, never docked; the widget can be dragged between the two bottom corners (lead's recommendation, owner agreed it is nice).
+- **Streaming from links (e.g. a YouTube video or playlist URL):** wanted later. PLAN §5 Phase 2
+  already lists network streams with the `ytdl` hook **off by default, opt-in in Settings with a clear
+  warning** (AGENTS rule 4: no network unless the user enables it). Not scheduled yet.
+- **Expanded player = like the photo Viewer** (owner, later the same day): the maximised video and music player takes the whole window and shows only the content that matters — no sidebar, title bar or search; just the media with the floating glass chrome (back, title, window buttons, controls card, floating Up next / Info panel), auto-hiding like the Viewer. This replaces rev 4's player page inside the content card.
+
+## Owner decisions, 2026-12-12 ("continue with the recommended")
+
+| Topic | Decision |
+|---|---|
+| Quick-id chunk size | **64 KiB** ×3 (was 1 MiB); full hash still later in the background. |
+| Binary +3.6 MB (bundled SQLite) | **Accepted.** |
+| Glass outside media | **Try the one-time snapshot** (spike first, measure, then adopt if cheap). |
+| Copy / Copy image | **Add `arboard`** (clipboard with images; MIT/Apache). |
+| Move to Trash | **Hidden** until Lucidra has its own trash with Undo (no OS trash without Undo). |
+| Settings › Library › Remove | **Asks first**, like the menu row. |
+| Restored, unstopped queue at start | **Shows the paused pill.** |
+| Music page | **Recently played** until the music library exists. |
+| Next work | Soft fade for floating widgets and menus; library slice 2 (albums, favourites, search); media keys + OS media session. |
+
+## Owner direction on integrations, 2026-12-12
+
+- **Integrations are full clients, not thin links.** Each one should let users leave the server's
+  web app entirely, keeping only the server's admin panel. Each may be a major version of its own.
+- **Jellyfin:** the owner and friends watch films together on Jellyfin. Target: replace the Jellyfin
+  web client completely: users and sign-in, libraries (films, series, collections), continue
+  watching and played state synced with the server, search, subtitles and audio tracks,
+  server-side transcoding when needed, downloads for offline, and watching together (Jellyfin
+  SyncPlay groups).
+- **Immich:** a full client: timeline, albums incl. shared albums, people, map, search incl. smart
+  search, favourites, archive and trash, memories, partner sharing, upload/backup from local folders.
+- **Streaming from sites** (YouTube etc., VLC-like but easier): wanted; opt-in, off by default
+  (AGENTS rule 4).
+- **Audio server:** the owner asks which server to centralise audio on. Lead's recommendation:
+  **Navidrome** (OpenSubsonic API, light enough for small home servers, multi-user, playlists,
+  scrobbling, transcoding; GPL-3.0). Alternative: Jellyfin's own music libraries (one server fewer,
+  weaker music features). **Decided: Navidrome** (owner, 2026-12-12).
+- **Order (owner, 2026-12-12):** library step 2 first, then **Jellyfin** (full client with SyncPlay),
+  then Immich, then Navidrome. Lead to write the PLAN amendment for approval before any build.
+- **keepfin** (github.com/HishamSanjag/keepfin, a friend's MIT project): today a Windows (Electron) +
+  Android (Kotlin) downloader from YouTube / YouTube Music / SoundCloud etc., saving tagged files to a
+  folder; no server, Docker or API in the repo yet (the friend is working on a Docker version for home
+  servers). Lead's recommendation: work together loosely — downloading stays outside Lucidra; keepfin
+  (or its future server) saves into folders that Navidrome / Jellyfin / Lucidra's library already watch.
+  Any deeper link (e.g. "send this link to keepfin") only through a documented, opt-in local/LAN API
+  agreed with its author. Not scheduled.
+
+## Glass styles (owner, 2026-12-12)
+
+- Three glass styles with a switch in Settings › Appearance: **5 Accent tinted (default; tint from
+  the theme's accent)**, **1 Approved trial** (must match the approved design exactly; today's app
+  does not), **6 Smoked** (the "no glass" choice for users who want zero glass look).
+- Build 5 first. Options and renders: `docs/design/glass-options/`.
+- Themes: the owner allows removing near-duplicate themes, but only after approving the list;
+  Midnight OLED to become true OLED black.
+- **Themes approved (owner, 2026-12-12):** remove **Obsidian**, **Mica Slate** and **Arctic Frost**
+  (saved choices move to Midnight OLED, Sapphire and Daylight). **Midnight OLED** becomes true
+  black: window, sidebar and cards `#000000`, separated by a faint edge; main text pure white.
+- **Layout at other window shapes (later):** the owner notes the design assumes a wide window; at
+  narrow or tall shapes (e.g. a portrait-ish 1440×1800 window) Settings wraps badly (mode cards'
+  labels break, theme names wrap, cards cramped). Responsive layout for non-wide aspect ratios is
+  to be worked on later; every new screen should be checked at a narrow/tall size too.
+- **Moving to a local session:** the lead stops at a clean point (all builders merged, CI green,
+  handover updated) and says so; the owner then asks for a handover prompt for the local
+  orchestrator.
+
+
+## Owner decisions, 2026-12-12 (local session)
+
+| Topic | Decision |
+|---|---|
+| Installing test builds on the owner's PC | **Yes**; the lead may use the PC for manual tests. |
+| Windows graphics API | **DX12** (always present, ~33 MB less RAM than Vulkan, no silent CPU fallback); `WGPU_BACKEND` still overrides. |
+| GPU budgets (cold start ≤ 300 ms, idle RAM ≤ 80 MB) vs measured DX12 514 ms / 120 MB | **Move the budgets** for the GPU renderer: cold start ≤ 520 ms, idle RAM ≤ 125 MB (PLAN.md §2). No iced_wgpu fork. |
+| Glass style names | **Keep Tinted · Liquid · Smoked** (AR ملوّن · سائل · مدخّن). |
+| Midnight OLED muted text | **Keep 56 %** (4.66:1 on black, passes AA). |
+| Liquid glass full-resolution mode | **Dropped** (option B): measured no visible gain on real photos (0 of 5.2 M pixels on sunset/mountains), cost +4 MB and 1.2× frame time during video. Liquid keeps its spike material at the normal half-size path. |
+| Work order after glass + the six animations | **Viewer first → v0.1.0**: RAW (started, Antigravity worker), HEIC/AVIF, ICC colour, animated GIF/WebP/APNG, tiled huge images, slideshow / rename / trash + Undo / wallpaper / copy image, Settings › Viewer, folder refresh, then the v0.1 exit gate. Video/audio thumbnails, real search and library step 2 come after. |
+| CI: software GPU on Linux | **Yes**: lavapipe + `LUCIDRA_REQUIRE_GPU=1` on the Linux gates so glass GPU tests and goldens run. |
+| Extra workers | Antigravity (`agentapi`, model `gemini-4-neon-medium`) may be used as a worker. |
+| OLED | **A fourth mode: Light · Dark · OLED · Auto**; pure black, **white accent, no borders at all**, monochrome (spec `docs/specs/oled-mode.md`). Midnight OLED leaves the dark theme list. |
+| Midnight OLED default glass | **Smoked** (stays near-black; Tinted's navy face is not used on Midnight by default). |
+| Shared studio tools | **Agreed:** the studio/markup tools move into one shared repository (MIT) used by both OpenCircle and Lucidra, so each tool is built once. Shared part = tool logic and document model; each app draws with its own renderer (OpenCircle CPU, Lucidra GPU). Set up at the start of the Photo Studio version; creating the repository is asked first. |
+| Version plan | **Approved.** Stable is **v0.1.0** = photos, videos **and music**, with library and organise; everything before it is a phase (test builds `v0.1.0-alpha.N`). Then each is its own version: **v0.2.0** Photo Studio + SIQE AI (shared studio tools), **v0.3.0** Immich, **v0.4.0** Jellyfin (+ more video, watched-sync), **v0.5.0** Navidrome, **v0.6.0** video editor, **v0.7.0** audio editor, **v0.8.0+** other integrations. Every Lightroom / Google Photos / Samsung edit is on one list, added step by step; all in before **v1.0.0**. x.y.**z** = fixes only. Branding (icon, installer) goes into v0.1.0. |
+| Motion style | **Lively everywhere, springy** (owner tested the build: "lacks motion, almost nothing"). Replaces the near-invisible values in `docs/design/motion.md`: screen switches, hover lift, press, staggered grid, grid→viewer zoom, next/previous slide, sidebar and panels, player controls, mini player expand/collapse, and every other state change. One source of truth: motion.md table → kit tokens → reusable motion widgets (Appear, Switch, Lift, Press, Stagger, Expand, Morph); a CI guard test forbids raw durations/curves outside the kit; a motion gallery with goldens. Reduce motion (OS setting) still turns it all off. |
+| UX fixes batch 1 | **Approved: fix batch 1 and use the lead's behaviour picks** (spec `docs/specs/ux-fixes-1.md`): click on video = pause, wheel on video = volume (Shift = seek), Esc returns to the grid, mouse Back/Forward = previous/next photo, click on photo = show/hide controls (H too), double-click = fullscreen, Space = next, F11 = fullscreen, wrap at folder ends (setting), zoom resets (lock option), subtitles/audio/speed remembered, playing a song replaces the queue, 500 ms tooltips, not-built buttons hidden. |
+| Outer borders on media chrome | **None** (owner, on the installed glass build: "i dont want the outer borders, it is not like the design"). The viewer/player floating chrome (toolbar tray, title pill, side arrows, window buttons, video and song controls, mini player) has no light rim in any theme or glass style; the viewer toolbar is rebuilt as the design draws it: a dark tray with four separate pill groups (design/screens/viewer-toolbar). **Extended 2026-12-12: no outer border anywhere** (owner: "yes, no outer boarder anywhere"): menus, dialogs, popovers, tooltips, cards, the library window pane, every theme and glass style. Separation by surface tone, shadow and spacing; a 1 px keyboard focus ring and dividers inside lists stay. |

@@ -1,0 +1,39 @@
+# Spell check (CI job `typos`; locally: `typos`). Add a word here only when it is a real term,
+# never to hide a typo.
+
+[files]
+extend-exclude = [
+    "*.png", "*.jpg", "*.svg", "*.ttf", "*.otf", "*.woff2", "*.ico", "*.lock",
+    "LICENSES/",
+    # Arabic UI strings and Arabic test text: not English.
+    "crates/lucidra-app/src/i18n/ar.rs",
+    # Golden snapshots and rendered screens (binary or generated).
+    "**/tests/fixtures/",
+    "design/screens/",
+    "design/canvas/",
+]
+
+[default]
+extend-ignore-re = [
+    # Unicode escapes and code points for icon glyphs: '\u{e0ba}', U+E0BA
+    "\\\\u\\{[0-9a-fA-F]+\\}",
+    "U\\+[0-9A-Fa-f]{4,6}",
+    # ffmpeg filter options (noise=alls=18)
+    "alls=",
+    # git commit hashes in backticks (`c5ba0da`, `b82d790..c5ba0da`)
+    "`[0-9a-f]{7,40}(\\.\\.[0-9a-f]{7,40})?`",
+]
+
+[default.extend-words]
+# ISO-BMFF (MP4) box types: `trak` (a track), read by lucidra-library's mp4.rs
+trak = "trak"
+# Win32 TrackMouseEvent flags (TME_LEAVE, TME_NONCLIENT)
+TME = "TME"
+# "PNGs" splits into PN + Gs
+PN = "PN"
+# level of detail
+LOD = "LOD"
+# image row coordinate (ix, iy)
+iy = "iy"
+# ISO 639-2/B language code for French (the video Player's track labels)
+fre = "fre"

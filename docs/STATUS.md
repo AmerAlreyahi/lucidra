@@ -1,0 +1,112 @@
+# Lucidra — live status
+
+_The one place to see what is done, in progress and waiting. Updated by the agent after every
+step (and at the end of every session). Last update: 2026-12-12 (local lead: single-instance review fixes, Windows GPU numbers, DX12)._
+Detail per task: [issues](https://github.com/AmerAlreyahi/lucidra/issues) · plan: [PLAN.md](../PLAN.md) ·
+roadmap: [roadmap.md](roadmap.md) · handover: [NEXT_SESSION.md](NEXT_SESSION.md).
+Once the GitHub Project board exists (steps in roadmap.md), the board takes over and this page mirrors it.
+
+## 📦 Latest test build
+
+Theme clean-up (9 themes, Midnight OLED true black; reviewed + broken) + single instance (reviewed, broken, fixed) + media folders + Videos / Music + DX12 on Windows + everything before (commit `db9d6f1`, CI run [48990315658](https://github.com/AmerAlreyahi/lucidra/actions/runs/48990315658), all 11 jobs green):
+[Windows x64](https://github.com/AmerAlreyahi/lucidra/actions/runs/48990315658/artifacts/16623737084) (Lucidra-Setup-x64.exe, Lucidra-x64.msix + test cert, portable zip) ·
+[Linux x64](https://github.com/AmerAlreyahi/lucidra/actions/runs/48990315658/artifacts/16623951297) (AppImage + tarball) ·
+[macOS arm64](https://github.com/AmerAlreyahi/lucidra/actions/runs/48990315658/artifacts/16624195638) (Lucidra.app in a .dmg)
+(unsigned test builds, 14-day retention; what to test: `docs/manual-tests/`; Windows results so far: `docs/manual-tests/results-2026-12-12-windows.md`).
+
+## ✅ Done
+
+| What | Where |
+|---|---|
+| Plan, agent rules (incl. performance-first), ADRs 0001–0005 | `PLAN.md`, `AGENTS.md`, `docs/decisions/` |
+| Workspace skeleton, CI on Windows / Ubuntu (latest + 22.04) / macOS, dependency-direction test | `crates/`, `.github/workflows/ci.yml` |
+| Repo docs: README, contributing, security, privacy, code of conduct, changelog, architecture, query language | root, `docs/` |
+| Tracking: 19 labels, 10 milestones, 51 issues, roadmap mirror | GitHub, `docs/roadmap.md` |
+| Design kit ported from OpenCircle (both themes, Arabic RTL, 155 icons, media parts, goldens, design guards) | `crates/lucidra-kit` |
+| Design spec, 10 component specs, 6 flows, "no sharp edges" rule | `docs/design/` |
+| Kit-rendered screens: 16 Viewer + 19 Player | `design/screens/` |
+| Whole-app mockups (canvas): 34 screens, sidebar options, rounded corners | `design/canvas/`, [canvas](https://claude.ai/artifact/WuusPdVmhMhJ97KFsEtHRY) |
+| Spike A video (mpv-engine export + own wgpu import): Windows + Ubuntu CI green incl. packaging | `spikes/mpv-iced/` |
+| Liquid Glass spike: works on iced/wgpu 27; owner approved (ADR 0008), frost 13, no shadow | `spikes/liquid-glass/` |
+| Spike B images (decoder bench), Spike C grid (100k), perf harness, fixture generator | `spikes/images/`, `spikes/grid/`, `scripts/` |
+| Design review PR 1 opened | [#50](https://github.com/AmerAlreyahi/lucidra/pull/50) |
+| **App shell** ([#51](https://github.com/AmerAlreyahi/lucidra/issues/51)): window, sidebar A (collapsible), navigation + back/forward, Settings dialog with OpenCircle mode + 12 themes, EN/AR live, saved settings, shortcuts; 15.5 MB binary; idle CPU 0 | `crates/lucidra-app`, goldens `crates/lucidra-app/tests/fixtures/`, picture `design/screens/_sheets/shell.png` |
+
+**Owner decisions taken:** app shell approved after a real install test (2026-12-06) · Liquid Glass for media chrome (ADR 0008) · Settings concept 2 (ADR 0007) · SIQE becomes AI-focused · spikes in parallel · staged review · adapted video path (ADR 0002) · sidebar A (ADR 0003) · Sources moved to Settings · Windows MSIX via Store + signed .msix + zip (ADR 0004) · image decoders (ADR 0005) · logo deferred (owner) · accent Iris for now · build order shell → audio → video → viewer → library · performance first · no sharp edges · 12 themes with OpenCircle's mode + per-mode theme logic.
+
+## 🔄 In progress
+
+| What | Status |
+|---|---|
+| **Audio player** (Phase 2 audio; spec `docs/specs/audio-player.md`, ADR 0010): open files / folders / drops, queue, transport, gapless, ReplayGain, tags + covers, Now playing on Music, docked bar, Settings › Player, memory; libmpv loaded at run time (error card when missing); libmpv in the Windows installers and the macOS .app | review + breaker findings fixed (`docs/reviews/2026-12-06-audio-player.md`: B1, B2, should-fix 1–20, design fidelity, CI); waveform + format line added; **CI green on all OS (run 47671685284)**; next: the owner's run of `docs/manual-tests/audio.md` |
+| **Image viewer** (Phase 1 → v0.1; spec `docs/specs/image-viewer.md`, ADR 0011): open (CLI, Open with in Inno + MSIX, Ctrl+O, drop), folder in natural order with ±2 preloaded and cancelled decodes, EXIF preview → screen (libjpeg-turbo DCT) → full, zoom / pan / minimap, rotate / flip, zen, fullscreen, info panel, 11 formats (+ AVIF behind a feature), error card, EN + AR, goldens vs the design renders | review + breaker findings fixed (`docs/reviews/2026-12-06-image-viewer.md`: B1, B2, should-fix 1–11, breaker 1–9, nits; memory budget, bounded reads, SVG / JXL / JPEG / EXIF guards); merged into the branch; **CI green on all OS (run 47671685284)**; known: folder refresh, real-GPU upload burst (manual test 7b); next: the owner's run of `docs/manual-tests/viewer.md`; owner decisions in ADR 0011 §6–7 |
+| **Video player** (Phase 2 video; spec `docs/specs/video-player.md`, ADR 0012): open films (CLI, Open with in Inno + MSIX + `.desktop`, Ctrl+O, drop), the Player per the kit renders (controls card, auto-hide 2 s, menus for speed / audio / subtitles, resume card, error card, `?` sheet), seek / frame step / speed / volume, subtitles beside the film and in `Subs/`, dropped `.srt`, resume in `settings.toml`, fullscreen, sleep hold (Windows, macOS), Settings › Player › Hardware decoding; frames through mpv's software renderer on the same runtime-loaded libmpv; `--self-test-video` in every installer smoke | reviewed + broken; every finding fixed with a test (`docs/reviews/2026-12-07-video-player.md`: reopen frame, hands-off resume, hand-over, network beacon, CPU renderer, long menus / subtitle cap, memory 273 → 80 MB after 50 closes, engine pile-up, self-test, FIFO / audio-only, should-fixes, nits); re-review fixes `70fe562`, `4e54a5b`, `4deaeb0`; **CI green on all OS (run 47753424614)**; next: the owner's `docs/manual-tests/video.md` on a real GPU; then the GPU zero-copy PR (ADR 0012 §5) |
+| **Library, first slice** (Phase 3; spec `docs/specs/library-1.md` AC-LIB-1…14, ADR 0013): library folders in Settings › Library / the empty Timeline / a dropped folder (no copying); SQLite catalog (rusqlite bundled, WAL, migrations, change log per edit, quick check, kill-safe); parallel indexer (kinds by extension + content, EXIF, MP4 duration, audio tags, blake3 quick id, batched writes, incremental rescan on start + Rescan, offline drives kept and dimmed); Timeline (day sections, justified / square, virtualised 100k, year rail) and Folders (tree, breadcrumb, subfolders, grid); thumbnails visible first on a 3-thread pool, 320 px JPEG cache with LRU cap and Clear; tiles open the Viewer (Timeline order) / Player / music; title-bar indexing line; EN + AR | built on the branch; rusqlite 0.41 + MSRV 1.89 (owner OK); review + breaker "fix first" → all 19 findings and the Windows CI failure fixed with tests (`docs/reviews/2026-12-07-library-1.md`); perf in `docs/perf.md` "Library — first slice"; next: push + CI on all OS, re-check, the owner's `docs/manual-tests/library.md` |
+| **Single instance + media folders + Videos / Music pages** (owner-approved 2026-12-12; ADR 0015, specs `docs/specs/single-instance.md` AC-SI-1…10, `docs/specs/media-folders.md` AC-MF-1…3, AC-VM-1…5): a second launch hands its paths to the running Lucidra and exits without a window; the empty states offer the OS's Pictures / Videos / Music folders; Videos by day; Music with All songs + Recently played | merged; **reviewed, broken, every finding fixed with a test, re-reviewed** (`docs/reviews/2026-12-12-single-instance-media-folders.md`; Windows pipe squatting blocker fixed: next instance before hand-off, `SECURITY_IDENTIFICATION`, server owner checked); songs sort 100k ≈ 500 → 60 ms; owner's-PC manual run passed (`docs/manual-tests/results-2026-12-12-windows.md`); next: CI green on the head, re-review low items |
+| **Windows start-up and RAM on a real GPU** (owner's RTX 3090, 2026-12-12) | first real numbers ~600 ms / 177 MB (both DX12 + Vulkan loaded); now one API, **DX12 default (owner)**: ~514 ms / 120 MB; Vulkan 383 ms / 152 MB; CPU renderer 55 ms / 31 MB; the rest is iced_wgpu's eager engine + the driver (`docs/perf.md`) |
+| **Floating player** (owner decision B + the full-window change, 2026-12-07; spec `docs/specs/floating-player.md` AC-FP-1…11): one current media; a glass pill (song) / picture card (film) at the content card's bottom corner instead of the docked bar, drag between the two bottom corners (remembered), × stops with a 4 s Resume toast, grid bottom padding; expanded views take the whole window like the Viewer (song: art + floating song controls card; film: the Player + Up next · ⌄ · ×) with the floating Up next / Info panel (remembered, Esc order); PANEL entrances; EN + AR, RTL | built on `claude/floating-player` (not pushed); goldens + tests per AC; perf in `docs/perf.md` "Floating player"; next: review + breaker, CI on all OS, the owner's real-GPU run; owner questions in the spec (restored paused queue, Music page) |
+| **Real install + own title bar** (owner's Windows test: console window, window off-screen, bright OS bar): no console, window clamped onto a screen, custom 48 px title bar with snap layouts (ADR 0009), Inno Setup exe + test-signed MSIX + AppImage + dmg (ADR 0004 amendment) | committed on the branch; needs CI green on all three OS and the owner's Windows 11 / Ubuntu run of `docs/manual-tests/shell.md` (snap flyout, drag, resize, installers) |
+| **Settings layout** (ADR 0007, concept 2 chosen): implementing in the app | `crates/lucidra-app/src/view/settings.rs` |
+| **Pro SDLC** (owner's SDLC Kit adopted; CI: `deny`, `msrv`, `typos`, installable `app-build` on every push) | `AGENTS.md` "Pro SDLC for every worker", `.github/workflows/ci.yml`, `deny.toml`, `_typos.toml`, `docs/roadmap.json` |
+| **SIQE refocus plan** (AI engine for Lucidra; trim duplicated features; integration contract) | being written in the SIQE repo + `docs/integrations/siqe.md` |
+
+## ⏳ Waiting on the owner
+
+| What | Note |
+|---|---|
+| Merge PR #50 (design + spikes) | then the shell gets its own PR |
+| Create the "Lucidra Roadmap" board, pin #32 | steps in `docs/roadmap.md` |
+| Apply repo settings | `docs/repo-settings.md` |
+| Run the spikes' manual tests on Windows 11 / Ubuntu | `spikes/*/MANUAL_TEST.md` |
+| Logo | owner makes it |
+| Approve `docs/roadmap.json` (release-level roadmap, draft) | kit question Q-01 inside it |
+| SDLC Kit rule GIT-01 (no AI attribution) vs this environment's required `Co-Authored-By` trailers | kit hooks left off until you decide (Q-02); details in `AGENTS.md` "Kit adoption" |
+| Milestone numbers vs build order (player before viewer) | Q-03 in `docs/roadmap.json` |
+| Audio: libmpv loaded at run time (amends how ADR 0002 links it) | ADR 0010 §2 — keeps Lucidra starting without libmpv; the video PR must reconcile `mpv-engine` |
+| Audio: Linux AppImage without libmpv for now (system `libmpv2`) | ADR 0010 §8 — bundling Ubuntu's mpv measured 7.7 → 101 MB; options (a) system, (b) bundle anyway, (c) lean decode-only build |
+| Viewer: no tiles yet (full level capped at 8192 px) and no ICC → sRGB in the first PR | ADR 0011 §6–7 |
+| Viewer: toolbar actions of later PRs (favourite, compare, slideshow, trash, more) dimmed in place, or hidden? | spec "Differences from the designs" |
+| Viewer: binary +5.74 MB (17.5 → 23.3 MB, over the +2 MB flag): JPEG XL ~1.6 MB, SVG ~1.0 MB, codecs ~0.8 MB, libjpeg-turbo ~0.4 MB — accept, or put JXL / SVG behind features? | `docs/perf.md` "Image viewer" |
+| Viewer: AVIF ships only once dav1d is bundled (a system libdav1d would tie the binary to one distro) | spec out-of-scope 1 |
+| Video: ship the software render path first, GPU zero-copy next PR (port `mpv-engine`'s `export` onto the runtime FFI) | ADR 0012 §5 — options (a) port (recommended), (b) upstream `dlopen`, (c) fork `rsmpv-sys` |
+| Video: differences from the design renders (dimmed previous / next / PiP and Delay / Size, no chapter segments, no seek thumbnails, endonym track labels, narrow at 760 px, no fades) | spec "Differences from the designs" |
+| Video: binary size delta | `docs/perf.md` "Video player" |
+| Video (review fixes): long menus scroll, CPU renderer at ~12 fps, Retry stays Quiet, wheel up = forward, a mixed Ctrl+O pick opens the film alone, subtitle auto-load capped at 32 / 16 MB; `.ts` stays in Open with (a TypeScript file shows the error card); four malloc arenas on Linux | spec differences 17–22, `docs/perf.md` "Video player — review fixes" |
+| Library: quick id reads 3 × 1 MiB of every big file (822 files/s warm for 6 MB photos, under the 2,000 files/s budget) | ADR 0013 §3 — 64 KiB chunks recommended |
+| Library: differences from the canvas boards (search in the title bar, chips, no place names, video placeholder tiles, rail click only, Folders grid only, Settings layout, kit empty state, no onboarding wizard) | spec "Differences from the designs" 1–13 |
+| Two-monitor test | needs a second screen attached to the PC |
+| Optional: a stable MSIX test certificate, so test MSIX builds are trusted once | repository secrets `MSIX_TEST_PFX` + `MSIX_TEST_PFX_PASSWORD`; PowerShell snippet in ADR 0004 |
+
+## 📦 How to install a test build
+
+Every push and PR builds the app on Windows, Linux and macOS (CI job `app-build`, unsigned, kept 14 days):
+
+1. GitHub → **Actions** → workflow **CI** → the latest run on the branch (e.g. `claude/sleepy-cannon-e4uhiu`;
+   a green check means the gate passed too).
+2. Scroll to **Artifacts** and download yours (needs a GitHub login):
+   - `lucidra-windows-x64` → unzip → double-click **`Lucidra-Setup-x64.exe`** (per user, no admin;
+     SmartScreen: *More info* → *Run anyway*). Also inside: `Lucidra-x64.msix` (release-format preview:
+     run `Install-Lucidra-MSIX.ps1` once to trust its test certificate) and the portable zip.
+   - `lucidra-linux-x64` → unzip → make **`lucidra-x86_64.AppImage`** executable and double-click it
+     (Ubuntu 22.04+ / glibc 2.35+, Vulkan or OpenGL drivers; libs listed in `README-run.txt`); the
+     tarball is there too.
+   - `lucidra-macos-arm64` (Apple silicon) → unzip → open **`Lucidra-macos-arm64.dmg`** → drag Lucidra to
+     Applications; first time: System Settings → Privacy & Security → *Open Anyway*.
+3. Each archive has `README-run.txt` with the commit it was built from. What to try: `docs/manual-tests/`.
+
+## ⏭ Next (in order)
+
+1. Shell done — owner's real-machine test (`docs/manual-tests/shell.md`); idle RAM on a real GPU vs the 80 MB budget.
+2. Apply the chosen Settings concept to the canvas and the shell.
+3. **Audio player** — built (in review). Next PR: media keys + OS now playing (`souvlaki`), then the mini-player window.
+4. **Image viewer** — built (in review). Next PRs: HEIC + AVIF bundled (one PR), RAW, ICC → sRGB, animation, tiles > 64 MP, then compare / slideshow / trash with Undo.
+5. **Video player** — built (SW render path). Next: review + breaker, CI, owner's real-GPU run; then GPU zero-copy (ADR 0012 §5), seek thumbnails + chapters, A-B loop, playlist, mini player.
+6. Library, one feature at a time, each measured and tested — **first slice built** (roots, catalog, indexer, thumbnails, Timeline, Folders); next slices in the spec's out-of-scope order (albums / favorites / trash, search, Music and Videos views, watcher, video frames).
+
+## Known gaps
+
+- Older contrast gaps (theme break, `docs/reviews/2026-12-12-themes-cleanup.md` "Break"): `text_muted` < 4.5:1 on 8 of 9 themes; Sandstone accent < 3:1; smaller `text_sub` / accent gaps on Graphite, Rose, Daylight, Sapphire, Emerald. Needs an accessibility pass.
+
+- Kit-rendered screens still have square photo corners (fix after the shell lands).
+- Mirror the libmpv build before Phase 2 video (the Windows checksum is pinned).
+- Audio: CPU while playing with Now playing visible is 6.3 % of a core on lavapipe (≈1 redraw/s on a CPU renderer; was 16.6 % at 4 Hz); needs a real-GPU number (owner, `docs/perf.md`).

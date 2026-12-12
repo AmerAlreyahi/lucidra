@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Golden snapshots of the shell (PLAN.md §14): the window's real `view`, drawn headlessly by the
+//! kit's CPU renderer at 1280 x 800, in Daylight and Sapphire, English (LTR) and Arabic (RTL).
+//! Compared on Linux only (the bundled Inter is the UI font there, as the kit's goldens);
+//! `LUCIDRA_UPDATE_GOLDEN=1` writes them anew (then look at every one). Files:
+//! `tests/fixtures/shell-<name>-<theme>-<dir>@<scale>x.png`.
+use std::path::PathBuf;
+
+use iced::Size;
+use lucidra_app::app::{Message, Modal, SettingsPage, State};
+use lucidra_app::route::Route;
+use lucidra_core::settings::{Settings, ThemeMode};
+use lucidra_kit::testing::{self, Direction, ThemeId};
+
+const SIZE: Size = Size::new(1280.0, 800.0);
+
+fn state(theme: ThemeId, dir: Direction) -> State {
+    let mut settings = Settings::default();
+    settings.appearance.mode = match theme {
+        ThemeId::Daylight => ThemeMode::Light,
+        ThemeId::Sapphire => ThemeMode::Dark,
+    };
+    settings.appearance.language = match dir {
+        Direction::Ltr => "en".into(),
+        Direction::Rtl => "ar".into(),
+    };
+    State::new(settings)
+}
+
+fn file(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(format!("{name}.png"))
+}
+
+/// Draws `prepare`d states in every theme and direction (`scales` per case) and compares them.
+fn check(name: &str, scales: &[f32], prepare: impl Fn(&mut State)) {
+    check_in(name, &ThemeId::ALL, scales, prepare);
+}
+
+/// `check` in `themes` only.
+fn check_in(name: &str, themes: &[ThemeId], scales: &[f32], prepare: impl Fn(&mut State)) {
+    let cases: Vec<(ThemeId, Direction)> = (themes.iter())
+        .flat_map(|&theme| Direction::ALL.map(|dir| (theme, dir)))
+        .collect();
+    check_cases(name, &cases, scales, prepare);
+}
+
+/// `check` in the (theme, direction) `cases` only.
+fn check_cases(
+    name: &str,
+    cases: &[(ThemeId, Direction)],
+    scales: &[f32],
+    prepare: impl Fn(&mut State),
+) {
+    check_at(name, SIZE, cases, scales, prepare);
+}
+
+/// `check_cases` with the window `size` (narrow windows).
+fn check_at(
+    name: &str,
+    size: Size,
+    cases: &[(ThemeId, Direction)],
+    scales: &[f32],
+    prepare: impl Fn(&mut State),
+) {
+    if !testing::goldens_comparable() {
+        return;
+    }
+    let update = std::env::var_os("LUCIDRA_UPDATE_GOLDEN").is_some();
+    let mut failed = Vec::new();
+    for &(theme, dir) in cases {
+        let mut s = state(theme, dir);
+        prepare(&mut s);
+        for &scale in scales {
+            let (w, h, px) =
+                testing::render_rgba(|| lucidra_app::view::view(&s), size, scale, theme, dir);
+            let path = file(&format!(
+                "shell-{name}-{}-{}@{scale}x",
+                theme.id(),
+                dir.id()
+            ));
+            if update {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                testing::write_png(&path, w, h, &px).unwrap();
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                failed.push(format!("{}: no golden", path.display()));
+                continue;
+            };
+            let (gw, gh, golden) = testing::decode_png(&bytes).unwrap();
+            if (gw, gh) != (w, h) {
+                failed.push(format!("{}: {w}x{h}, golden {gw}x{gh}", path.display()));
+                continue;
+            }
+            // tiny anti-aliasing differences between CPUs are fine (as the kit's goldens)
+            let off = (px.chunks(4).zip(golden.chunks(4)))
+                .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 24))
+                .count();
+            if off * 1000 > (w * h) as usize {
+                if let Some(out) = std::env::var_os("LUCIDRA_GOLDEN_OUT") {
+                    let p = PathBuf::from(out).join(path.file_name().unwrap());
+                    let _ = testing::write_png(&p, w, h, &px);
+                }
+                failed.push(format!("{}: {off} pixels differ", path.display()));
+            }
+        }
+    }
+    lucidra_kit::themes::set(&lucidra_kit::themes::SAPPHIRE);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+fn timeline() {
+    check("timeline", &[1.0, 2.0], |_| {});
+}
+
+/// Midnight OLED (themes-cleanup, AC-TC-3): true black, every surface `#000000`, the cards parted
+/// by the faint 7 % edge; English, at 1x. Files: `shell-<name>-midnight-ltr@1x.png`.
+fn midnight_render(prepare: impl Fn(&mut State)) -> (u32, u32, Vec<u8>) {
+    midnight_render_at(SIZE, prepare)
+}
+
+fn midnight_render_at(size: Size, prepare: impl Fn(&mut State)) -> (u32, u32, Vec<u8>) {
+    let mut s = state(ThemeId::Sapphire, Direction::Ltr);
+    s.settings.appearance.dark_theme = "midnight".into();
+    prepare(&mut s);
+    let out = testing::render_rgba_in(
+        || lucidra_app::view::view(&s),
+        size,
+        1.0,
+        &lucidra_kit::themes::MIDNIGHT,
+        Direction::Ltr,
+    );
+    lucidra_kit::themes::set(&lucidra_kit::themes::SAPPHIRE);
+    out
+}
+
+fn check_midnight(name: &str, prepare: impl Fn(&mut State)) {
+    check_midnight_at(name, SIZE, prepare);
+}
+
+fn check_midnight_at(name: &str, size: Size, prepare: impl Fn(&mut State)) {
+    if !testing::goldens_comparable() {
+        return;
+    }
+    let (w, h, px) = midnight_render_at(size, prepare);
+    let path = file(&format!("shell-{name}-midnight-ltr@1x"));
+    if std::env::var_os("LUCIDRA_UPDATE_GOLDEN").is_some() {
+        testing::write_png(&path, w, h, &px).unwrap();
+        return;
+    }
+    let bytes = std::fs::read(&path).unwrap_or_else(|_| panic!("{}: no golden", path.display()));
+    let (gw, gh, golden) = testing::decode_png(&bytes).unwrap();
+    assert_eq!((gw, gh), (w, h), "{}", path.display());
+    // ponytail: zero channel tolerance for Midnight (a grey fill must fail, the 24-level slack of
+    // the other themes would hide it); still 1 pixel in 1000 may differ across CPUs.
+    let off = (px.chunks(4).zip(golden.chunks(4)))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        off * 1000 <= (w * h) as usize,
+        "{}: {off} pixels differ",
+        path.display()
+    );
+}
+
+#[test]
+fn midnight_oled() {
+    check_midnight("timeline", |_| {});
+    check_midnight("settings-appearance", |s| {
+        let _ = s.update(Message::OpenSettings);
+    });
+    check_midnight("shortcuts", |s| {
+        let _ = s.update(Message::ToggleShortcuts);
+    });
+    // AC-TC-4: the floating player pill over a page, on black
+    check_midnight("fp-pill-page", |s| {
+        let _ = s.update(Message::Go(Route::Videos));
+        playing(s);
+        settle(s);
+    });
+}
+
+/// AC-TC-3: the window, the sidebar card and the main card are exactly `#000000` in the render
+/// (a tolerance-free sample: no grey fill can hide in a golden's slack), the card edge is not.
+#[test]
+fn ac_tc_3_midnight_surfaces_render_exactly_black() {
+    let (w, _, px) = midnight_render(|_| {});
+    let at = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    };
+    for (what, x, y) in [
+        ("window (title bar)", 1000, 24),
+        ("window (left gutter)", 7, 400),
+        ("sidebar card", 200, 666),
+        ("main card", 774, 200),
+    ] {
+        assert_eq!(at(x, y), [0, 0, 0, 255], "{what} at {x},{y}");
+    }
+    // the sidebar card's edge (about x = 14) is lighter than black: the cards stay parted
+    assert!(
+        (10..20).any(|x| at(x, 400)[..3].iter().any(|&c| c > 0)),
+        "the card keeps its edge"
+    );
+}
+
+#[test]
+fn sidebar_collapsed() {
+    check("collapsed", &[1.0], |s| {
+        let _ = s.update(Message::ToggleSidebar);
+        let _ = s.update(Message::ToggleGroup(lucidra_app::app::Group::Organise));
+        let _ = s.update(Message::Go(Route::Music));
+    });
+}
+
+#[test]
+fn organise_closed_on_a_placeholder() {
+    check("videos", &[1.0], |s| {
+        let _ = s.update(Message::ToggleGroup(lucidra_app::app::Group::Organise));
+        let _ = s.update(Message::Go(Route::Videos));
+    });
+}
+
+#[test]
+fn settings_appearance() {
+    check("settings-appearance", &[1.0], |s| {
+        let _ = s.update(Message::OpenSettings);
+        assert_eq!(s.modal, Modal::Settings(SettingsPage::Appearance));
+    });
+}
+
+/// AC-TC-5: the Appearance theme grid (9 themes) in a tall window (1440 x 1800 at 2x) and a short
+/// one (1280 x 720); goldens `shell-tc5-<w>x<h>-...`, Sapphire LTR and Daylight RTL.
+#[test]
+fn ac_tc_5_theme_grid_tall_and_short() {
+    let cases = [
+        (ThemeId::Sapphire, Direction::Ltr),
+        (ThemeId::Daylight, Direction::Rtl),
+    ];
+    for (size, scale) in [
+        (Size::new(1440.0, 1800.0), 2.0),
+        (Size::new(1280.0, 720.0), 1.0),
+    ] {
+        let name = format!("tc5-{}x{}", size.width, size.height);
+        check_at(&name, size, &cases, &[scale], |s| {
+            let _ = s.update(Message::OpenSettings);
+        });
+    }
+}
+
+/// AC-GS-1 / AC-GS-9: the Glass row of Settings › Appearance on its own (the dialog scrolls, the
+/// render does not): Tinted is selected by default (Daylight and Sapphire, English and Arabic
+/// labels); on Midnight, where no choice was made, Smoked is.
+fn glass_row(s: &State) -> iced::Element<'_, Message> {
+    let card = lucidra_app::view::settings::glass_section(s, None, lucidra_app::i18n::s());
+    iced::widget::container(card).padding(24).into()
+}
+
+#[test]
+fn ac_gs_1_settings_glass_row() {
+    if !testing::goldens_comparable() {
+        return;
+    }
+    let size = Size::new(720.0, 200.0);
+    let mut cases = Vec::new();
+    for (theme, dir) in [
+        (ThemeId::Daylight, Direction::Ltr),
+        (ThemeId::Daylight, Direction::Rtl),
+        (ThemeId::Sapphire, Direction::Ltr),
+        (ThemeId::Sapphire, Direction::Rtl),
+    ] {
+        let s = state(theme, dir);
+        assert_eq!(s.glass_style(), lucidra_core::settings::GlassStyle::Tinted);
+        let (w, h, px) = testing::render_rgba(|| glass_row(&s), size, 1.0, theme, dir);
+        cases.push((
+            format!("shell-gs1-glass-{}-{}@1x", theme.id(), dir.id()),
+            w,
+            h,
+            px,
+        ));
+    }
+    let mut s = state(ThemeId::Sapphire, Direction::Ltr);
+    s.settings.appearance.dark_theme = "midnight".into();
+    assert_eq!(s.glass_style(), lucidra_core::settings::GlassStyle::Smoked);
+    let (w, h, px) = testing::render_rgba_in(
+        || glass_row(&s),
+        size,
+        1.0,
+        &lucidra_kit::themes::MIDNIGHT,
+        Direction::Ltr,
+    );
+    cases.push(("shell-gs9-glass-midnight-ltr@1x".into(), w, h, px));
+    lucidra_kit::themes::set(&lucidra_kit::themes::SAPPHIRE);
+    for (name, w, h, px) in cases {
+        if let Err(e) = testing::golden::compare_at(&file(&name), "shell", &name, w, h, &px) {
+            panic!("{e}");
+        }
+    }
+}
+
+/// The search's results in the left card, in the page list's place, never over the page
+/// (ADR 0007, owner 2026-12-06): English matches in the Arabic window too.
+#[test]
+fn settings_search_in_card() {
+    let cases = [
+        (ThemeId::Sapphire, Direction::Ltr),
+        (ThemeId::Sapphire, Direction::Rtl),
+        (ThemeId::Daylight, Direction::Ltr),
+    ];
+    check_cases("settings-search", &cases, &[1.0], |s| {
+        let _ = s.update(Message::OpenSettings);
+        let _ = s.update(Message::SettingsSearch("language".into()));
+        assert!(s.find.open());
+        assert!(s.find.total() >= 1);
+    });
+}
+
+/// Nothing matches: the empty line in the card, the page list gone.
+#[test]
+fn settings_search_empty() {
+    check_cases(
+        "settings-search-none",
+        &[(ThemeId::Sapphire, Direction::Ltr)],
+        &[1.0],
+        |s| {
+            let _ = s.update(Message::OpenSettings);
+            let _ = s.update(Message::SettingsSearch("zzqx".into()));
+            assert!(s.find.open());
+            assert_eq!(s.find.total(), 0);
+        },
+    );
+}
+
+#[test]
+fn settings_sources() {
+    check("settings-sources", &[1.0], |s| {
+        let _ = s.update(Message::OpenSettings);
+        let _ = s.update(Message::SettingsPage(SettingsPage::Sources));
+    });
+}
+
+#[test]
+fn shortcut_sheet() {
+    check("shortcuts", &[1.0], |s| {
+        let _ = s.update(Message::ToggleShortcuts);
+    });
+}
+
+/// ADR 0009: the title bar's free space drags, its window buttons act, the invisible edges
+/// resize; in Arabic the window buttons are mirrored to the left (as Windows mirrors an RTL
+/// window's caption and GTK an RTL header bar); a maximised window has no edges. A dialog's dim
+/// keeps the window buttons. (macOS: native traffic lights, none of Lucidra's.)
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn title_bar_drags_resizes_and_its_buttons_act() {
+    use iced::Point;
+    use lucidra_kit::testing::shot;
+    let at = |s: &State, x: f32, y: f32| -> Vec<String> {
+        let messages = shot::click(lucidra_app::view::view(s), SIZE, Point::new(x, y));
+        messages.iter().map(|m| format!("{m:?}")).collect()
+    };
+    let is = |got: Vec<String>, want: &str| assert_eq!(got, [want], "{want}");
+    let caption = |c: &str| format!("Chrome(Caption({c}))");
+    let resize = |d: &str| format!("Chrome(Resize({d}))");
+    let mut s = state(ThemeId::Sapphire, Direction::Ltr);
+    // the window buttons at the right, 8 px in: close, maximise, minimise (40 px each, 2 apart)
+    is(at(&s, 1250.0, 24.0), &caption("Close"));
+    is(at(&s, 1208.0, 24.0), &caption("Maximise"));
+    is(at(&s, 1166.0, 24.0), &caption("Minimise"));
+    // the free space and the mark / name drag
+    is(at(&s, 300.0, 24.0), &caption("Drag"));
+    is(at(&s, 1000.0, 24.0), &caption("Drag"));
+    is(at(&s, 20.0, 24.0), &caption("Drag"));
+    // the search field does not
+    assert!(!at(&s, 640.0, 24.0).contains(&caption("Drag")));
+    // the edges and corners
+    is(at(&s, 2.0, 400.0), &resize("West"));
+    is(at(&s, 1277.0, 400.0), &resize("East"));
+    is(at(&s, 640.0, 2.0), &resize("North"));
+    is(at(&s, 640.0, 797.0), &resize("South"));
+    is(at(&s, 2.0, 2.0), &resize("NorthWest"));
+    is(at(&s, 1277.0, 797.0), &resize("SouthEast"));
+    // Arabic: the window buttons at the left, close outermost
+    let ar = state(ThemeId::Sapphire, Direction::Rtl);
+    is(at(&ar, 30.0, 24.0), &caption("Close"));
+    is(at(&ar, 114.0, 24.0), &caption("Minimise"));
+    is(at(&ar, 1260.0, 24.0), &caption("Drag"));
+    // maximised: no edges
+    let _ = s.update(Message::Maximized(SIZE, true));
+    assert!(at(&s, 2.0, 400.0).is_empty());
+    is(at(&s, 1208.0, 24.0), &caption("Maximise"));
+    // a dialog open: its dim does not drag, the window buttons still act
+    let _ = s.update(Message::OpenSettings);
+    is(at(&s, 1250.0, 24.0), &caption("Close"));
+    assert!(!at(&s, 300.0, 24.0).contains(&caption("Drag")));
+    lucidra_kit::themes::set(&lucidra_kit::themes::SAPPHIRE);
+    lucidra_kit::dir::set_default(false);
+}
+
+/// The kit render's queue (`lucidra-design` mock A2): title, artist, album, seconds.
+const QUEUE: [(&str, &str, &str, u32); 12] = [
+    ("Low Tide", "Nadia Haddad", "Coastlines", 214),
+    ("سهر الليالي", "فرقة الطريق", "مدن", 247),
+    ("Glass Harbour", "Nadia Haddad", "Coastlines", 198),
+    ("Night Market", "The Northern Line", "Lanterns", 263),
+    ("على البال", "ليلى منصور", "رسائل", 231),
+    ("Paper Planes", "Ola & the Tides", "Small Hours", 189),
+    ("Desert Bloom", "Karim Aziz", "Wadi", 305),
+    ("Saltwater", "Nadia Haddad", "Coastlines", 222),
+    ("يا بحر", "ليلى منصور", "رسائل", 276),
+    ("Afterglow", "The Northern Line", "Lanterns", 241),
+    ("Static Bloom", "Ola & the Tides", "Small Hours", 207),
+    ("Long Way Home", "Karim Aziz", "Wadi", 318),
+];
+
+/// The design render's cover seed per album.
+fn seed(album: &str) -> u64 {
+    match album {
+        "Coastlines" => 21,
+        "مدن" => 23,
+        "Lanterns" => 24,
+        "رسائل" => 25,
+        "Small Hours" => 26,
+        _ => 27,
+    }
+}
+
+/// The player as the design render shows it: the twelve tracks, the third playing at 1:12,
+/// shuffle off, repeat all, the heart on, volume 72.
+fn playing(s: &mut State) {
+    use lucidra_app::player::{Msg, RowArt, Track};
+    use lucidra_kit::testing::mock::{self, Scene};
+    use lucidra_player::tags::{Art, Tags};
+    let p = &mut s.player;
+    p.queue
+        .add(QUEUE.iter().map(|(title, artist, album, secs)| {
+            let path = PathBuf::from(format!("/music/{album}/{title}.flac"));
+            let mut t = Track::new(path);
+            t.tagged(Tags {
+                title: Some(title.to_string()),
+                artist: Some(artist.to_string()),
+                album: Some(album.to_string()),
+                seconds: Some(f64::from(*secs)),
+                year: Some(2025),
+                codec: Some("FLAC"),
+                bit_depth: Some(24),
+                sample_rate: Some(96_000),
+                gain_album: Some(-6.2),
+                art: Some(Art::Folder(format!("/music/{album}/cover.jpg").into())),
+                ..Tags::default()
+            });
+            t
+        }));
+    p.queue.set_repeat(lucidra_player::Repeat::All);
+    p.queue.play(2);
+    if let Some(t) = p.queue.get_mut(2) {
+        t.favourite = true;
+    }
+    let path = p.queue.get(2).unwrap().path.clone();
+    s.settings.player.volume = 72;
+    let _ = s.update(Message::Player(Msg::Engine(
+        lucidra_player::Event::Started {
+            path: path.clone(),
+            duration: Some(198.0),
+        },
+    )));
+    s.player.paused = false;
+    s.player.position = 72.0;
+    // the waveform, as the worker would hand it over (a music-like envelope, 84 bars)
+    let peaks: Vec<u8> = (0..84u32)
+        .map(|i| {
+            let wave =
+                ((i as f32 * 0.55).sin() * 0.35 + (i as f32 * 0.13).sin() * 0.4 + 0.25).abs();
+            (wave.min(1.0) * 255.0) as u8
+        })
+        .collect();
+    let _ = s.update(Message::Player(Msg::Wave(path.clone(), Some(peaks))));
+    // the covers, as the cover worker would hand them over (mean colour = the stage's tint)
+    for (_, _, album, _) in QUEUE {
+        let px = mock::rgba(Scene::Abstract, 32, 32, seed(album));
+        let n = (px.len() / 4) as f32;
+        let sum = px.chunks(4).fold([0f32; 3], |a, p| {
+            [
+                a[0] + f32::from(p[0]),
+                a[1] + f32::from(p[1]),
+                a[2] + f32::from(p[2]),
+            ]
+        });
+        let tint =
+            iced::Color::from_rgb(sum[0] / n / 255.0, sum[1] / n / 255.0, sum[2] / n / 255.0);
+        let key = format!("/music/{album}/cover.jpg");
+        let row = RowArt {
+            row: mock::handle(Scene::Abstract, 80, 80, seed(album)),
+            tint,
+        };
+        let stage = mock::handle(Scene::Abstract, 720, 720, seed(album));
+        let _ = s.update(Message::Player(Msg::Cover(key, Some((row, stage)))));
+    }
+    // the stage image is kept for the current track only: ask for it last
+    let key = "/music/Coastlines/cover.jpg".to_string();
+    let row = s.player.row_art(&key).cloned().unwrap();
+    let stage = mock::handle(Scene::Abstract, 720, 720, seed("Coastlines"));
+    let _ = s.update(Message::Player(Msg::Cover(key, Some((row, stage)))));
+}
+
+/// Owner 2026-12-12: the Music page is Recently played until the music library exists: the
+/// songs last played, newest first (cover, title, artist, the day), with the floating pill of
+/// what plays now over the page.
+#[test]
+fn owner_2026_12_12_music_recently_played() {
+    check("music-recent", &[1.0], |s| {
+        let _ = s.update(Message::Go(Route::Music));
+        playing(s);
+        recently_played(s);
+    });
+}
+
+/// Owner 2026-12-12: nothing played yet: the empty state.
+#[test]
+fn owner_2026_12_12_music_recently_played_empty() {
+    check("music-recent-empty", &[1.0], |s| {
+        let _ = s.update(Message::Go(Route::Music));
+    });
+}
+
+/// Recently played: the queue's songs, played over the last days (a fixed today), their covers
+/// as the cover worker would hand them over.
+fn recently_played(s: &mut State) {
+    use lucidra_app::player::{Msg, RowArt};
+    use lucidra_kit::testing::mock::{self, Scene};
+    const TODAY: i64 = 20_430;
+    s.library.today = TODAY;
+    s.settings.player.recent = (QUEUE.iter().enumerate())
+        .map(|(i, (title, artist, album, _))| {
+            let cover = format!("/music/{album}/cover.jpg");
+            lucidra_core::settings::Played {
+                path: format!("/music/{album}/{title}.flac"),
+                title: title.to_string(),
+                artist: (i != 5).then(|| artist.to_string()),
+                at: (TODAY - [0, 0, 0, 1, 1, 2, 4, 6, 9, 30, 200, 400][i]) * 86_400 + 3_600,
+                cover: (i != 7).then(|| cover.clone()),
+                embedded: false,
+                cover_key: (i != 7).then_some(cover),
+            }
+        })
+        .collect();
+    for (_, _, album, _) in QUEUE {
+        let key = format!("/music/{album}/cover.jpg");
+        let row = RowArt {
+            row: mock::handle(Scene::Abstract, 80, 80, seed(album)),
+            tint: iced::Color::BLACK,
+        };
+        let stage = mock::handle(Scene::Abstract, 80, 80, seed(album));
+        let _ = s.update(Message::Player(Msg::Cover(key, Some((row, stage)))));
+    }
+}
+
+/// AC-AUDIO-7, superseded by AC-FP-2: under another page the song is the floating pill, not a
+/// docked bar (`NowPlayingStudy.dc.html` frame 2).
+#[test]
+fn ac_audio_7_ac_fp_2_pill_on_a_page() {
+    check("fp-pill-page", &[1.0], |s| {
+        let _ = s.update(Message::Go(Route::Videos));
+        playing(s);
+        settle(s);
+    });
+}
+
+/// AC-FP-7: the song's expanded view — the whole window like the Viewer: the art on the stage,
+/// the top bar and the floating song controls card (owner change 2026-12-07; rev 4 frame 5).
+#[test]
+fn ac_fp_7_song_view() {
+    use lucidra_app::current::Msg as C;
+    use lucidra_kit::float_player::Press;
+    check("fp-song", &[1.0], |s| {
+        let _ = s.update(Message::Go(Route::Videos));
+        playing(s);
+        let _ = s.update(Message::Current(C::Press(Press::Expand)));
+        settle(s);
+    });
+}
+
+/// AC-FP-8: the floating Up next / Info panel on the song's view (end side; left in RTL; the
+/// controls card stops 16 px before it; rev 4 frame 7).
+#[test]
+fn ac_fp_8_song_view_with_the_panel() {
+    use lucidra_app::current::Msg as C;
+    use lucidra_kit::float_player::Press;
+    check("fp-song-panel", &[1.0], |s| {
+        let _ = s.update(Message::Go(Route::Videos));
+        playing(s);
+        let _ = s.update(Message::Current(C::Press(Press::Expand)));
+        let _ = s.update(Message::Current(C::Panel));
+        settle(s);
+    });
+}
+
+/// AC-FP-7 / -9 / -10: the song view opens from the pill, Ctrl+Shift+P and Esc close it (the
+/// panel first), the keys act while it shows; the panel's state is remembered.
+#[test]
+fn ac_fp_9_song_view_keys_and_esc_order() {
+    use lucidra_app::current::Msg as C;
+    let mut s = State::new(Settings::default());
+    let _ = s.update(Message::Go(Route::Videos));
+    playing(&mut s);
+    assert!(s.float_shown().is_some() && !s.expanded());
+    let _ = s.update(Message::Current(C::Toggle));
+    assert!(
+        s.song_expanded() && s.float_shown().is_none(),
+        "one transport on screen"
+    );
+    let _ = s.update(Message::Current(C::Panel));
+    assert!(s.settings.player.panel);
+    let _ = s.update(Message::Escape);
+    assert!(
+        s.song_expanded() && !s.settings.player.panel,
+        "Esc closes the panel first"
+    );
+    let _ = s.update(Message::Escape);
+    assert!(!s.expanded() && s.float_shown().is_some(), "then the view");
+    // Back collapses too
+    let _ = s.update(Message::Current(C::Toggle));
+    let _ = s.update(Message::Back);
+    assert!(!s.expanded());
+}
+
+/// AC-AUDIO-8: Settings › Player.
+#[test]
+fn ac_audio_8_settings_player() {
+    check("settings-player", &[1.0], |s| {
+        let _ = s.update(Message::OpenSettings);
+        let _ = s.update(Message::SettingsPage(SettingsPage::Player));
+    });
+}
+
+/// AC-AUDIO-10: libmpv missing — the error card on the stage, the details folded.
+#[test]
+fn ac_audio_10_libmpv_missing_card() {
+    use lucidra_app::player::Msg;
+    use lucidra_player::mpv::Error;
+    check_cases(
+        "now-playing-missing",
+        &[
+            (ThemeId::Sapphire, Direction::Ltr),
+            (ThemeId::Daylight, Direction::Rtl),
+        ],
+        &[1.0],
+        |s| {
+            let _ = s.update(Message::Go(Route::Music));
+            playing(s);
+            let _ = s.update(Message::Player(Msg::Started(Err(Error::Missing(
+                "libmpv.so.2: cannot open shared object file".into(),
+            )))));
+        },
+    );
+}
+
+/// AC-POLISH-9: one dim behind every dialog in all 9 themes, black 55 % (the Settings frame and
+/// the kit's dialogs alike); a dark theme's dialog card keeps a white 10 % edge, a light one none.
+#[test]
+fn ac_polish_9_one_dim_for_every_dialog_and_theme() {
+    use lucidra_kit::themes::{self, THEMES};
+    let black = iced::Color::from_rgba(0.0, 0.0, 0.0, 0.55);
+    assert_eq!(lucidra_kit::tokens::fixed::MODAL_DIM, black);
+    for t in THEMES {
+        themes::set(t);
+        assert_eq!(lucidra_app::view::scrim(), black, "{}", t.id);
+        let edge = themes::dialog_edge();
+        assert_eq!(edge.is_some(), !t.light, "{}", t.id);
+        if let Some(e) = edge {
+            assert_eq!(e, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.10));
+        }
+        let card = lucidra_kit::modal::card_style(12.0);
+        assert_eq!(
+            card.border.width,
+            if t.light { 0.0 } else { 1.0 },
+            "{}",
+            t.id
+        );
+    }
+    themes::set(&themes::SAPPHIRE);
+}
+
+/// The entrances (PANEL, 200 ms) run to their end, as the first frames after them draw.
+fn settle(s: &mut State) {
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let _ = s.update(lucidra_app::app::Message::Current(
+        lucidra_app::current::Msg::Frame(later),
+    ));
+}
+
+/// Review (narrow window): the pill drops parts in order and never overlaps — play and × stay —
+/// at 700, 500 and 400 px, in LTR and RTL (Daylight; Sapphire at 400).
+#[test]
+fn review_narrow_pill_layout() {
+    for (w, h) in [(700.0, 500.0), (500.0, 400.0), (400.0, 300.0)] {
+        let size = Size::new(w, h);
+        let cases: Vec<(ThemeId, Direction)> = match w < 450.0 {
+            true => vec![
+                (ThemeId::Daylight, Direction::Ltr),
+                (ThemeId::Daylight, Direction::Rtl),
+                (ThemeId::Sapphire, Direction::Rtl),
+            ],
+            false => vec![
+                (ThemeId::Daylight, Direction::Ltr),
+                (ThemeId::Daylight, Direction::Rtl),
+            ],
+        };
+        check_at(&format!("fp-narrow-{w}"), size, &cases, &[1.0], |s| {
+            s.window_size = size;
+            let _ = s.update(Message::Go(Route::Videos));
+            playing(s);
+            settle(s);
+        });
+    }
+}
+
+/// Review (nit): with no cover art the song view shows a visible tile in both themes.
+#[test]
+fn review_song_view_without_art() {
+    use lucidra_app::current::Msg as C;
+    use lucidra_kit::float_player::Press;
+    check_cases(
+        "fp-song-no-art",
+        &[
+            (ThemeId::Sapphire, Direction::Ltr),
+            (ThemeId::Daylight, Direction::Rtl),
+        ],
+        &[1.0],
+        |s| {
+            let _ = s.update(Message::Go(Route::Videos));
+            playing(s);
+            s.player.stage_art = None;
+            let _ = s.update(Message::Current(C::Press(Press::Expand)));
+            settle(s);
+        },
+    );
+}

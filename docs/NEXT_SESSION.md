@@ -1,0 +1,229 @@
+# Next session
+
+_Read with `AGENTS.md` and `PLAN.md`. Live status: `docs/STATUS.md` (read it first). Last session logs:
+`docs/sessions/2026-12-06-*.md`._
+
+## For the local orchestrator (owner's PC) — read first
+
+- **The work is on branch `claude/sleepy-cannon-e4uhiu`, not on `main`.** Clone the repo, check out
+  that branch and work from it. Only the owner merges into `main` (through PR #50 on GitHub, or a
+  new PR); never push to `main`, never force-push (AGENTS.md).
+- The test build is installed on the owner's PC (owner OK, 2026-12-12); start by reading `AGENTS.md`, `PLAN.md`, this file,
+  `docs/STATUS.md` and `docs/design/owner-decisions-2026-12-07.md` (every decision since 2026-12-07).
+- Rules that bind you: at most **2 workers** at a time; pro SDLC per feature (spec → build → review
+  → break → CI → installer); drop an installable build to the owner whenever something is testable;
+  performance first; check every screen at a narrow/tall window too.
+
+## State at the end of 2026-12-12, local lead (owner's PC; branch `claude/sleepy-cannon-e4uhiu`, all pushed)
+
+- **First task done:** single instance + media folders reviewed (fix first: Windows pipe squatting
+  blocker + 5 should-fix), broken (11 findings), every finding fixed with a named test
+  (`docs/reviews/2026-12-12-single-instance-media-folders.md`: Review, Break, Fixes, Re-review),
+  re-reviewed; the re-review's CI blockers (DACL test vs SDDL `LA` alias; `/var` + `/private`
+  system folders refusing homes under them, e.g. Fedora Silverblue `/var/home`) and its B5
+  should-fix (first launch keyed before the data folder existed) fixed. Re-review low items left
+  open (listed in the review file): commit byte lost at the 500 ms deadline edge, a folder first
+  on a cold start drops the files after it silently, old songs keep an empty `disc_no` until
+  rescanned, B1 test margin, elevated-instance manual case.
+- **CI:** check the latest run on the branch first (pushed head `790ea90`; the Windows pipe tests
+  run there for real). Earlier today: run 48982078941 (`5693b17`) all 11 jobs green.
+- **Windows perf on a real GPU (owner's RTX 3090):** cold start ~600 ms / idle RAM 177 MB with
+  wgpu's default (both DX12 and Vulkan load). Now one API: **DX12 is the Windows default (owner
+  decision)** → ~514 ms / 120 MB; `WGPU_BACKEND=vulkan` → ~383 ms / 152 MB; `--tiny-skia` 55 ms /
+  31 MB. The rest is iced_wgpu's eager `Engine::new` + the NVIDIA driver. **Owner question open:**
+  move the GPU budgets (≈ ≤ 520 ms / ≤ 125 MB on DX12) or fork/patch iced_wgpu for a lazy engine.
+  Numbers: `docs/perf.md` ("First real-hardware numbers", "One graphics API on Windows").
+- **Manual tests on the owner's PC:** results in `docs/manual-tests/results-2026-12-12-windows.md`
+  (single instance ✅, idle CPU 0 % ✅, Viewer glass menu + fades ✅, `a,b.png` ✅; first-run empty
+  Timeline cut off at the default window size ❌; library glass / Settings switches / floating
+  player / two monitors not run). Lucidra test build **installed** on the owner's PC (per user);
+  test data lives in `%USERPROFILE%\lucidra-test\` (portable build, media, profiles).
+- **Next, in order:** (1) see the latest CI green, then send the owner the installer link;
+  (2) glass style 5 Accent tinted as default + switch to 1 (match the approved design exactly) and
+  6 Smoked (`docs/design/glass-options/`), the edge-burn shader bug, drop the flat ring;
+  (3) remove Obsidian, Mica Slate, Arctic Frost (migrate saved choices), Midnight OLED true black;
+  (4) video/audio thumbnails + dialog blur (redo locally: the cloud attempt was lost);
+  (5) real search; (6) library step 2, then the Jellyfin full client (PLAN amendment first).
+  Also: the empty-state cut-off at short windows; a way to point a test profile at a media folder
+  without the system picker (screen control cannot type into it).
+- **Owner decisions waiting:** GPU budgets vs iced fork (above); everything still in
+  `docs/STATUS.md` "Waiting on the owner".
+
+## State at the end of 2026-12-07, lead (latest of the day; all pushed)
+- Head `d89f915`, **CI run 47898776420 green on all 12 jobs**; installers sent to the owner.
+- Since the previous note: floating player review fixes (blocker: one media on the Music page;
+  drag release; narrow pill; card rate 24/s, 1/s minimised; positions while unfocused), right-click
+  menus PR 1 + review fixes (replace on second right-click, ShellExecuteW / SHOpenFolderAndSelectItems
+  on Windows, friendly launch errors, stable menu targets, live rows), the Windows menu-release fix,
+  and the blank-grid-after-tiny-window fix.
+- Needs a real machine (owner): Windows `a,b.png` Open with / Show in folder; minimised card CPU;
+  glass GPU cost; two-monitor Interface size; idle RAM.
+- Open owner decisions: 64 KiB quick-id chunks; +3.6 MB SQLite; snapshot glass outside media;
+  arboard for Copy/Copy image; Trash (OS trash without Undo on macOS?); Settings › Library Remove
+  asks first; restored paused queue shows the pill; Music page content.
+- Next: chrome/menu fade (needs a group-opacity approach), library slice 2 (albums, favourites,
+  search), media keys / OS media session, the menus' remaining places (library background, queue
+  background, title bar).
+
+## State at the end of 2026-12-07, lead (latest; branch `claude/sleepy-cannon-e4uhiu`, all pushed)
+- Head `6db6761`, **CI run 47826512373 green on all 12 jobs**; that build was sent to the owner
+  as a pre-review test build (links in `docs/STATUS.md` to update: run 47826512373, artifacts
+  win 16062754145, linux 16063211782, mac 16061424224).
+- Merged today: video player (+ reviews), library slice 1 (+ review fixes, rusqlite 0.41 /
+  MSRV 1.89), standard Liquid Glass chrome + Interface size: Auto, owner-approved visual
+  polish (web-colors, OpenCircle accents, surfaces by tone, spacing, type, motion), floating
+  glass player (option B, expanded views full-window like the Viewer), no tooltips on
+  familiar controls (window buttons included).
+- **Paused mid-task:** the read-only review + break of the floating player (agent
+  a347e02c23f25b8cd; resume it or start a new one on merge `5f0c0e6`), then fix its findings.
+- Owner decisions recorded in `docs/design/owner-decisions-2026-12-07.md`. Still open for the
+  owner: 64 KiB quick-id chunks (recommended), +3.6 MB SQLite (recommended accept), snapshot
+  glass outside media (recommended try; also decides glass on the pill over the grid), restored
+  paused queue → paused pill or nothing, Music page content, right-click menus build (designs
+  approved in parts: hide future rows, one Open with row, glass by theme, soft motion).
+- Owner rule: at most **2 workers** at a time.
+- Next: finish the floating-player review → fixes → CI → installer; then the right-click menus
+  (spec `docs/design/flows/context-menus.md`), the chrome fade, and the library's next slices.
+
+## State at the end of 2026-12-07, floating player (builder; branch `claude/floating-player`, NOT pushed)
+- Done: spec `docs/specs/floating-player.md` (AC-FP-1…11, owner change: expanded = full window
+  like the Viewer); kit `float_player` (+ gallery), `info_panel::over_media_with`; settings
+  `[player] corner / panel / stopped`; app `current.rs` + `view/{current,song}.rs`; the film's
+  collapse into the card (Back / Esc), × stops with Resume; the docked bar removed; goldens
+  `library-fp-*`, `shell-fp-*`, `player-fp-film-panel-*` and the Player's (new buttons); perf
+  rows in `docs/perf.md`; merged the visual polish (`2371417`).
+- In progress: nothing.
+- Next: review + breaker on the floating-player commits; push + CI on all OS; the owner's
+  real-GPU run (drag, glass over the film card, idle CPU with the pill, media keys).
+- Blockers / owner: restored paused queue shows the pill (keep?); the Music page after Now
+  playing moved out; OS media session not built (× has none to end yet).
+
+## State at the end of 2026-12-07, library review fixes (builder; branch `claude/sleepy-cannon-e4uhiu`, NOT pushed)
+- Done: every review + breaker finding fixed with a `review_*` test (`docs/reviews/2026-12-07-library-1.md`):
+  root ids never reused (migration 2, AUTOINCREMENT), a failed write sweeps nothing (+ retries,
+  `busy_timeout` first, single-instance `library.lock`), the catalog moved aside only when damaged
+  (with its log), cancelled thumbnails asked again, on-screen textures pinned, Folders state by
+  path, `catch_unwind` in the walk, stronger cancel / kill tests, the nits; CI Windows root form
+  (`root_path`, case-insensitive nested checks).
+- In progress: nothing.
+- Next: the lead pushes; CI on all OS; re-check by the reviewer / breaker; the owner's manual run.
+- Blockers / owner: quick-id chunk size (not decided: 1 MiB kept); binary +3.6 MB (not decided).
+
+## State at the end of 2026-12-07, library first slice (lead builder; branch `claude/sleepy-cannon-e4uhiu`, NOT pushed)
+- Done: spec `docs/specs/library-1.md` (AC-LIB-1…14), ADR 0013, `lucidra-library` (catalog,
+  indexer, quick id, thumbnail cache, service threads, forced-kill test), media `image::{probe,
+  thumb}`, core `paths` + `[library]`, app Timeline / Folders / empty state / Settings › Library /
+  title-bar progress / counts / drops / open, goldens `library-*`, perf in `docs/perf.md`,
+  `docs/manual-tests/library.md`, session log `docs/sessions/2026-12-07-library-1.md`.
+- In progress: nothing.
+- Next: push, CI on all OS (first Windows / macOS build of bundled SQLite + blake3), review +
+  breaker on the library commits, the owner's manual run.
+- Blockers / owner: `cargo deny` red on RUSTSEC-2026-0459 until the MSRV / rusqlite decision (ADR
+  0013 §7); quick-id chunk size (§3); spec differences; binary size delta.
+
+## State at the end of 2026-12-07, latest (lead)
+- Video player: built, reviewed, broken, every finding fixed (incl. the re-review), pushed; **CI run
+  47753424614 green on all 12 jobs** (commit `4deaeb0`). Test installers in `docs/STATUS.md`.
+- CI lesson: the newest stable deprecates `Atomic*::fetch_update` (`try_update` is past MSRV 1.88).
+- Waiting on the owner: real-GPU runs of `docs/manual-tests/{video,audio,viewer}.md`; ADR 0012 §5
+  (GPU zero-copy next, option (a) recommended); spec differences; Linux sleep inhibit (needs D-Bus).
+- Next: GPU zero-copy video PR (ADR 0012 §5) once the owner agrees, or the library (build order).
+
+## State at the end of 2026-12-07, later (video player review + breaker fixes, builder; pushed later as 622fa62)
+- Done: every reviewer and breaker finding fixed with a test named after it
+  (`docs/reviews/2026-12-07-video-player.md`; session log
+  `docs/sessions/2026-12-07-video-player-fixes.md`). Gate green locally (fmt, clippy, tests with
+  `LUCIDRA_REQUIRE_MPV=1`, MSRV 1.88 check, deny, typos).
+- In progress: nothing.
+- Next: the lead pushes and runs CI on all OS (first run of the `on_load` hook, `access-references`
+  and the optional render symbols on mpv 0.34 / Windows / macOS; the Windows-only
+  `breaker11_a_lossy_windows_name_fails_under_its_own_path`); a short re-review of the fix commits;
+  the owner's `docs/manual-tests/video.md` (new steps 5b, 10, 14, 16, 22–24).
+- Owner decisions: spec differences 17–22; `.ts` stays registered (TypeScript shows the error card);
+  four malloc arenas on Linux (perf.md numbers).
+- Watch on CI: `file-local-options/sub-files` set as a node array in `on_load` (mpv 0.34 on Ubuntu
+  22.04); `mpv_hook_*` present in the Windows / macOS libmpv builds.
+
+## State at the end of 2026-12-07 (video player, builder; branch `claude/sleepy-cannon-e4uhiu`, NOT pushed)
+- Done: video player (spec `docs/specs/video-player.md` AC-VIDEO-1…14, ADR 0012): `lucidra-player`
+  `video` contract + `mpv::video::VideoMpv` (render API on the runtime-loaded libmpv, SW frames into
+  two reused buffers, one coalesced wake-up), app `video.rs` + `view/{video,surface}.rs`, goldens
+  `player-*` (11 states × 2 themes × 2 directions, compared with `design/screens/player-*`),
+  Settings › Player › Hardware decoding, resume list in `settings.toml`, `lucidra-platform::awake`,
+  Open with for video (Inno, MSIX, `.desktop`), `--self-test-video` + `scripts/test-clip.py` in the
+  CI smokes, `docs/manual-tests/video.md`, perf numbers in `docs/perf.md`. Session log
+  `docs/sessions/2026-12-07-video-player.md`.
+- Next: the lead pushes and runs CI (first run of `--self-test-video` on Windows / macOS / AppImage
+  and of the video tests on the Windows gate); reviewer + breaker on the video commits; the owner's
+  `docs/manual-tests/video.md` on a real GPU; then the GPU zero-copy PR (ADR 0012 §5 option a).
+- Owner decisions: ADR 0012 §5 (SW first), the spec's design differences, binary size delta.
+- Watch on CI: mpv 0.34 (Ubuntu 22.04 AppImage) with `sub-pos`, `auto-copy-safe`, `frame-back-step`;
+  Windows `sub-file-paths` uses `;`.
+
+## State at the end of 2026-12-06 (branch `claude/sleepy-cannon-e4uhiu`, head pushed, CI run 47671685284 all green)
+- Done: design phase, app shell (owner-approved), audio player (review + breaker fixed, waveform and
+  format line), image viewer (review + breaker fixed, merged from `claude/image-viewer`). Test
+  installers linked in `docs/STATUS.md`.
+- Waiting on the owner: real-machine runs of `docs/manual-tests/{audio,viewer}.md` (viewer step 7b:
+  hold → on a real GPU; idle RAM vs 80 MB; CPU while playing); viewer limits (512 MB file, 1.5 GiB
+  decode budget, JXL ~50 MP, SVG depth 256), HiDPI first decode at 1×, Arabic `v_empty` text; the
+  rest of STATUS "Waiting on the owner" (PR #50 merge, GIT-01, board, repo settings, AppImage libmpv).
+- CI lessons: newer clippy flags constant `chunks_exact` (use `as_chunks`); rust-cache is keyed per
+  OS image (22.04 vs latest glibc); Homebrew Python needs `PIP_BREAK_SYSTEM_PACKAGES`; name ffmpeg
+  encoders in tests.
+- Next: fix whatever the owner's runs find; then the video player (Phase 2 video, ADR 0002, reconcile
+  runtime-loaded libmpv per ADR 0010 §2), same flow: spec → build → review → break → CI → installer.
+
+## Earlier notes (2026-12-06, kept for detail)
+### Status (kickoff)
+Live status: `docs/STATUS.md` (read it first).
+Phase D (design) and Phase 0 spikes in progress on branch `claude/sleepy-cannon-e4uhiu`.
+Design review PR 1 (kit port, spec, brand options, Viewer + Player screens) opened for the owner.
+No feature code until the owner approves the designs.
+
+## Audio player (2026-12-06, builder)
+- Done on the branch: spec `docs/specs/audio-player.md` (AC-AUDIO-1…12, test map), ADR 0010,
+  `lucidra-player` (queue, runtime-loaded mpv engine, lofty tags), `lucidra-media::cover`, the app
+  (Music = Now playing, docked bar, Settings › Player, keys, memory), kit `now_playing::dock`,
+  goldens, CI (libmpv in gate + installers, `--self-test-audio` smokes), `docs/perf.md`,
+  `docs/manual-tests/audio.md`.
+- Next: reviewer + breaker on the audio PR; CI green on all OS; pin `MPV_WIN_SHA256`; owner's
+  manual run; then media keys / MPRIS / SMTC (`souvlaki`) and the mini-player window.
+- Owner decisions: ADR 0010 §2 (runtime loading) and §8 (AppImage without libmpv).
+
+## Image viewer (2026-12-06, builder, branch `claude/image-viewer`)
+- Done on the branch: spec `docs/specs/image-viewer.md` (AC-VIEW-1…12, out of scope, design
+  differences, test map), ADR 0011 (pool, tickets, preview first, `image::allocate`, no tiles yet,
+  sRGB assumed), `lucidra-media::image` (formats, natural sort, folder, decoders: libjpeg-turbo DCT,
+  `image`, jxl-oxide, resvg, AVIF feature; EXIF orientation / preview / facts; pool; LRU), the app
+  (`viewer.rs`, `viewer/zoom.rs`, `view/viewer.rs`, `view/photo.rs`; Ctrl+O for images and music,
+  drops, `lucidra <file|folder>`, `--self-test-image`), `[viewer]` settings, Show in folder
+  (`lucidra-platform::reveal`), goldens `viewer-*` vs `design/screens/viewer-*`, Open with in Inno +
+  MSIX + the desktop file (test keeps them equal), CI nasm / AVIF test / image smokes, docs.
+- Review + breaker done; every blocker / should-fix / breaker finding fixed with a named test
+  (`docs/reviews/2026-12-06-image-viewer.md`, session log `docs/sessions/2026-12-06-image-viewer-fixes.md`);
+  `claude/sleepy-cannon-e4uhiu` merged in (c668261). Gate green locally; numbers in `docs/perf.md`
+  "Image viewer — review fixes".
+- Next: push, CI green on all OS (first run of the pinned setup-nasm, Inno ChangesAssociations,
+  Pillow pin); the owner's run of `docs/manual-tests/viewer.md` incl. step 7b (real-GPU upload
+  burst, breaker 10).
+- Known, not in this PR: folder refresh / file watching (spec out of scope 11), several CLI paths
+  (12), HiDPI first decode at 1× (spec differences).
+- Then (separate PRs): HEIC + AVIF bundled, RAW, ICC → sRGB (moxcms), animation, tiles > 64 MP,
+  compare / slideshow / trash + Undo / rename / wallpaper, single-instance forwarding, macOS
+  "Open with" (Apple events), Settings › Viewer.
+- Owner decisions: ADR 0011 §6 (no tiles yet) and §7 (sRGB assumed); dimmed vs hidden toolbar
+  actions; AVIF only once dav1d is bundled.
+
+## Next
+1. Apply the owner's picks (accent, logo, sidebar) to the kit, the canvas mockups and renders.
+2. Iterate PR 1 on feedback; then PR 2: render Library, Organise, Settings, Sources screens with the
+   kit (`cargo render-screens --group <g>`), matching the canvas mockups in `design/canvas/`.
+3. Spikes: pin `MPV_WIN_SHA256` from the first green Windows run; mirror the shinchiro libmpv 7z;
+   confirm macOS packaging; collect the owner's manual GPU results into each `RESULTS.md`.
+4. Write the images ADR once the owner answers the decoder questions; MSIX ADR once the channel is chosen.
+
+## Blockers / owner actions
+- Create the "Lucidra Roadmap" Project board (steps in `docs/roadmap.md`); pin issue #32.
+- Apply repo settings (`docs/repo-settings.md`).
+- Run the spikes' `MANUAL_TEST.md` on Windows 11 and Ubuntu.

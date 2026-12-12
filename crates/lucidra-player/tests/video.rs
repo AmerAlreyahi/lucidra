@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! AC-VIDEO-2 / 4 / 6 / 7 / 8 / 10 / 14: the real mpv video engine (ADR 0012) on generated clips,
+//! audio to `ao=null`, frames through mpv's software renderer into [`Frames`].
+//!
+//! Runs where libmpv loads; elsewhere it prints a SKIP line, unless `LUCIDRA_REQUIRE_MPV=1`
+//! (Linux CI), where a missing libmpv fails it.
+mod support;
+
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use lucidra_player::mpv::{self, video::VideoMpv};
+use lucidra_player::{TrackKind, VideoEngine, VideoEvent, VideoOptions};
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn engine() -> Option<(VideoMpv, mpsc::Receiver<VideoEvent>)> {
+    if let Err(e) = mpv::library() {
+        if std::env::var_os("LUCIDRA_REQUIRE_MPV").is_some_and(|v| v == "1") {
+            panic!("LUCIDRA_REQUIRE_MPV=1 but libmpv did not load: {e}");
+        }
+        eprintln!("SKIP (no libmpv here): {e}");
+        return None;
+    }
+    let (to, from) = mpsc::channel();
+    let options = VideoOptions {
+        audio_out: Some("null".into()),
+        ..VideoOptions::default()
+    };
+    let engine = VideoMpv::new(&options, move |e| {
+        let _ = to.send(e);
+    })
+    .expect("mpv starts");
+    Some((engine, from))
+}
+
+/// The next event `want` accepts within `secs` (the others are returned too).
+fn wait_for(
+    rx: &mpsc::Receiver<VideoEvent>,
+    secs: u64,
+    want: impl Fn(&VideoEvent) -> bool,
+) -> (Option<VideoEvent>, Vec<VideoEvent>) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    let mut seen = Vec::new();
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(e) if want(&e) => return (Some(e), seen),
+            Ok(e) => seen.push(e),
+            Err(_) => break,
+        }
+    }
+    (None, seen)
+}
+
+fn clip(dir: &Path, name: &str, secs: f32) -> std::path::PathBuf {
+    let p = dir.join(name);
+    support::y4m_clip(&p, 320, 180, 25, secs);
+    p
+}
+
+#[test]
+fn ac_video_2_a_clip_loads_renders_frames_and_ends() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-plays");
+    let file = clip(&dir, "clip.y4m", 1.0);
+    let frames = engine.frames();
+    frames.set_target(160, 160);
+    let t0 = Instant::now();
+    engine.load(&file, 0.0, false);
+    let (loaded, before) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Loaded { .. }));
+    match loaded {
+        Some(VideoEvent::Loaded { path, duration }) => {
+            assert_eq!(path, file);
+            assert!((duration.unwrap() - 1.0).abs() < 0.1, "{duration:?}");
+        }
+        other => panic!("no Loaded: {other:?}"),
+    }
+    // (the first frame may beat the Loaded event; one wake-up is out until a frame is taken)
+    let frame = before.contains(&VideoEvent::Frame)
+        || wait_for(&rx, 10, |e| *e == VideoEvent::Frame).0.is_some();
+    assert!(frame, "a frame arrives");
+    let first_ms = t0.elapsed().as_millis();
+    {
+        let f = frames.take(0).expect("a published frame");
+        assert!(f.stride >= f.width as usize * 4 && f.stride % 64 == 0);
+        assert!(f.data.len() >= f.stride * f.height as usize);
+        // the first frame published is the film's, not a black one
+        assert!(f.data.iter().any(|&b| b > 40));
+    }
+    let (ended, seen) = wait_for(&rx, 15, |e| *e == VideoEvent::Ended);
+    assert!(ended.is_some(), "it ends: {seen:?}");
+    // frames are coalesced: never more wake-ups than published frames
+    let wakes = seen.iter().filter(|e| **e == VideoEvent::Frame).count() as u64 + 1;
+    assert!(wakes <= frames.published());
+    // once mpv's size is known the 320 × 180 video is fitted into the 160 × 160 surface,
+    // never upscaled (the very first frame may come at the surface's size, letterboxed by mpv)
+    let f = frames.take(0).expect("the last frame");
+    assert_eq!((f.width, f.height), (160, 90));
+    drop(f);
+    eprintln!(
+        "first frame {first_ms} ms, {} frames published",
+        frames.published()
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_7_subtitles_beside_the_film_and_in_subs_load_by_themselves() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-subs");
+    let file = clip(&dir, "film.y4m", 2.0);
+    support::srt(&dir.join("film.en.srt"), "Hello");
+    std::fs::create_dir_all(dir.join("Subs")).unwrap();
+    support::srt(&dir.join("Subs").join("film.ar.srt"), "مرحبا");
+    // another film's subtitle is not loaded
+    support::srt(&dir.join("other.srt"), "No");
+    engine.load(&file, 0.0, true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut subs = Vec::new();
+    while Instant::now() < deadline && subs.len() < 2 {
+        if let (Some(VideoEvent::Tracks(t)), _) =
+            wait_for(&rx, 10, |e| matches!(e, VideoEvent::Tracks(_)))
+        {
+            subs = t
+                .into_iter()
+                .filter(|t| t.kind == TrackKind::Subtitle)
+                .collect();
+        }
+    }
+    assert_eq!(subs.len(), 2, "{subs:?}");
+    assert!(subs.iter().all(|t| t.external));
+    // a dropped subtitle is added and selected
+    let extra = dir.join("dropped.srt");
+    support::srt(&extra, "Dropped");
+    engine.add_subtitle(&extra);
+    // the new track is the selected subtitle whose id the auto-loaded two do not have (mpv
+    // numbers them per kind, but the order of the auto-loaded ones is the platform's)
+    let before: Vec<i64> = subs.iter().map(|t| t.id).collect();
+    let (added, seen) = wait_for(&rx, 10, |e| match e {
+        VideoEvent::Tracks(t) => t
+            .iter()
+            .any(|t| t.kind == TrackKind::Subtitle && t.selected && !before.contains(&t.id)),
+        _ => false,
+    });
+    assert!(added.is_some(), "the added subtitle is selected: {seen:?}");
+    engine.set_subtitle(None);
+    let (off, _) = wait_for(&rx, 10, |e| match e {
+        VideoEvent::Tracks(t) => !t
+            .iter()
+            .any(|t| t.kind == TrackKind::Subtitle && t.selected),
+        _ => false,
+    });
+    assert!(off.is_some(), "subtitles off");
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_4_6_8_seek_speed_and_frame_step() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-seek");
+    let file = clip(&dir, "clip.y4m", 4.0);
+    // (positions are reported only when wanted: the Player wants them while it shows)
+    engine.want_position(true);
+    engine.load(&file, 0.0, true);
+    assert!(
+        wait_for(&rx, 10, |e| matches!(e, VideoEvent::Loaded { .. }))
+            .0
+            .is_some()
+    );
+    engine.seek(2.0, true);
+    let (at, _) = wait_for(
+        &rx,
+        10,
+        |e| matches!(e, VideoEvent::Position(t) if *t > 1.0),
+    );
+    match at {
+        Some(VideoEvent::Position(t)) => assert!((t - 2.0).abs() < 0.05, "{t}"),
+        other => panic!("{other:?}"),
+    }
+    // play a moment, pause, then one frame on
+    engine.set_paused(false);
+    std::thread::sleep(Duration::from_millis(300));
+    engine.set_paused(true);
+    let (paused_at, _) = wait_for(
+        &rx,
+        10,
+        |e| matches!(e, VideoEvent::Position(t) if *t > 2.1),
+    );
+    let Some(VideoEvent::Position(p)) = paused_at else {
+        panic!("paused")
+    };
+    engine.frame_step(true);
+    let (stepped, seen) = wait_for(
+        &rx,
+        10,
+        |e| matches!(e, VideoEvent::Position(t) if *t > p + 0.01),
+    );
+    match stepped {
+        Some(VideoEvent::Position(t)) => assert!(t - p < 0.05, "one frame (40 ms) on: {p} → {t}"),
+        other => panic!("{other:?} {seen:?}"),
+    }
+    engine.set_speed(1.5);
+    let (speed, _) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Speed(s) if *s > 1.0));
+    assert_eq!(speed, Some(VideoEvent::Speed(1.5)));
+    engine.set_speed(9.0); // clamped to 4×
+    let (speed, _) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Speed(s) if *s > 2.0));
+    assert_eq!(speed, Some(VideoEvent::Speed(4.0)));
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_7_audio_tracks_are_listed_and_switch() {
+    let _one = serial();
+    if !support::ffmpeg() {
+        eprintln!("SKIP (no ffmpeg here)");
+        return;
+    }
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-audio");
+    let file = dir.join("two.mkv");
+    let ok = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:d=2",
+        ])
+        .args(["-f", "lavfi", "-i", "sine=f=440:d=2"])
+        .args(["-f", "lavfi", "-i", "sine=f=660:d=2"])
+        .args([
+            "-map",
+            "0",
+            "-map",
+            "1",
+            "-map",
+            "2",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .args([
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=ara",
+        ])
+        .arg(&file)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "ffmpeg made the clip");
+    engine.load(&file, 0.0, true);
+    let (tracks, _) = wait_for(&rx, 10, |e| match e {
+        VideoEvent::Tracks(t) => {
+            t.iter().filter(|t| t.kind == TrackKind::Audio).count() == 2
+                && t.iter().any(|t| t.kind == TrackKind::Audio && t.selected)
+        }
+        _ => false,
+    });
+    let Some(VideoEvent::Tracks(t)) = tracks else {
+        panic!("two audio tracks")
+    };
+    let audio: Vec<_> = t.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+    assert_eq!(audio[0].lang.as_deref(), Some("eng"));
+    assert_eq!(audio[1].lang.as_deref(), Some("ara"));
+    assert!(audio[0].selected && !audio[1].selected);
+    engine.set_audio(Some(audio[1].id));
+    let (switched, _) = wait_for(&rx, 10, |e| match e {
+        VideoEvent::Tracks(t) => t
+            .iter()
+            .any(|t| t.kind == TrackKind::Audio && t.selected && t.lang.as_deref() == Some("ara")),
+        _ => false,
+    });
+    assert!(switched.is_some());
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_10_a_damaged_file_fails_with_mpv_s_message() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-bad");
+    let bad = dir.join("broken.mkv");
+    std::fs::write(&bad, b"not a video at all").unwrap();
+    engine.load(&bad, 0.0, false);
+    let (failed, seen) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Failed { .. }));
+    match failed {
+        Some(VideoEvent::Failed { path, message }) => {
+            assert_eq!(path, bad);
+            assert!(!message.is_empty());
+        }
+        other => panic!("no failure: {other:?} {seen:?}"),
+    }
+    // the engine still plays the next file
+    let good = clip(&dir, "good.y4m", 0.5);
+    engine.load(&good, 0.0, false);
+    assert!(
+        wait_for(&rx, 10, |e| matches!(e, VideoEvent::Loaded { .. }))
+            .0
+            .is_some()
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_2_a_stale_open_is_never_reported() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-stale");
+    let a = clip(&dir, "a.y4m", 2.0);
+    let b = clip(&dir, "b.y4m", 2.0);
+    engine.load(&a, 0.0, true);
+    engine.load(&b, 0.0, true);
+    let (loaded, _) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Loaded { .. }));
+    match loaded {
+        Some(VideoEvent::Loaded { path, .. }) => assert_eq!(path, b),
+        other => panic!("{other:?}"),
+    }
+    let (again, _) = wait_for(&rx, 1, |e| matches!(e, VideoEvent::Loaded { .. }));
+    assert!(again.is_none(), "a is never reported");
+    engine.shutdown();
+}
+
+#[test]
+fn ac_video_2_dropping_the_engine_does_not_block_and_ends_its_threads() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-drop");
+    let file = clip(&dir, "clip.y4m", 3.0);
+    engine.load(&file, 0.0, false);
+    assert!(wait_for(&rx, 10, |e| *e == VideoEvent::Frame).0.is_some());
+    let t = Instant::now();
+    drop(engine);
+    assert!(
+        t.elapsed() < Duration::from_millis(50),
+        "drop returns at once"
+    );
+    // the reaper ends the threads: the channel closes once both callbacks are gone
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            _ if Instant::now() > deadline => panic!("the engine's threads did not end"),
+            _ => {}
+        }
+    }
+}
+
+/// Breaker 4: a playlist or EDL file named like a film makes no network request and fails with
+/// the error card (it never leaves the Player waiting for a `Loaded` that does not come).
+#[test]
+fn breaker4_a_playlist_named_like_a_film_makes_no_request_and_fails() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-beacon");
+    let (url, hits) = support::listener();
+    let local = clip(&dir, "real.y4m", 0.5);
+    for (name, body) in [
+        ("remote.mkv", format!("#EXTM3U\n{url}\n")),
+        ("edl.mp4", format!("# mpv EDL v0\n{url}\n")),
+        ("local.mkv", format!("#EXTM3U\n{}\n", local.display())),
+    ] {
+        let file = dir.join(name);
+        std::fs::write(&file, body).unwrap();
+        engine.load(&file, 0.0, false);
+        let (failed, seen) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Failed { .. }));
+        match failed {
+            Some(VideoEvent::Failed { path, .. }) => assert_eq!(path, file),
+            other => panic!("{name}: {other:?} {seen:?}"),
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no request"
+    );
+    engine.shutdown();
+}
+
+/// Breaker 10 (and 9): a pipe or a folder named like a film is refused with a message, never a
+/// Player that waits forever; a `.ts` that is TypeScript is refused too.
+#[test]
+fn breaker10_a_fifo_a_folder_and_a_typescript_ts_are_refused() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-refused");
+    let folder = dir.join("folder.mkv");
+    std::fs::create_dir_all(&folder).unwrap();
+    clip(&folder, "inside.y4m", 0.5);
+    let ts = dir.join("app.ts");
+    std::fs::write(
+        &ts,
+        "import { a } from './b';\nexport const GG = a;\n".repeat(20),
+    )
+    .unwrap();
+    // (a FIFO where the OS has them)
+    #[cfg(unix)]
+    let fifo = {
+        let fifo = dir.join("pipe.mkv");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid path string.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        Some(fifo)
+    };
+    #[cfg(not(unix))]
+    let fifo: Option<std::path::PathBuf> = None;
+    for file in [folder, ts].into_iter().chain(fifo) {
+        let t = Instant::now();
+        engine.load(&file, 0.0, false);
+        let (failed, seen) = wait_for(&rx, 10, |e| matches!(e, VideoEvent::Failed { .. }));
+        match failed {
+            Some(VideoEvent::Failed { path, message }) => {
+                assert_eq!(path, file);
+                assert!(message.starts_with("not a"), "{message}");
+            }
+            other => panic!("{}: {other:?} {seen:?}", file.display()),
+        }
+        assert!(t.elapsed() < Duration::from_secs(2), "refused at once");
+    }
+    // the engine still plays the next file
+    let good = clip(&dir, "good.y4m", 0.5);
+    engine.load(&good, 0.0, false);
+    assert!(
+        wait_for(&rx, 10, |e| matches!(e, VideoEvent::Loaded { .. }))
+            .0
+            .is_some()
+    );
+    engine.shutdown();
+}
+
+/// Breaker 6: a thousand subtitles named like the film must not hold the first frame back for
+/// seconds: at most `MAX_SUBTITLES` load; a text subtitle over the size cap is skipped.
+#[test]
+fn breaker6_many_subtitles_are_capped_and_do_not_delay_the_first_frame() {
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-many-subs");
+    let file = clip(&dir, "film.y4m", 1.0);
+    std::fs::create_dir_all(dir.join("Subs")).unwrap();
+    for i in 0..1000 {
+        support::srt(&dir.join("Subs").join(format!("film.{i:04}.srt")), "Hi");
+    }
+    // 17 MB of subtitle text beside it (sorted first): skipped
+    let big = dir.join("film.big.srt");
+    let line = "1\n00:00:00,000 --> 00:00:01,000\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n";
+    std::fs::write(&big, line.repeat((17 << 20) / line.len() + 1)).unwrap();
+    let t = Instant::now();
+    engine.load(&file, 0.0, true);
+    let (loaded, _) = wait_for(&rx, 20, |e| matches!(e, VideoEvent::Loaded { .. }));
+    assert!(loaded.is_some());
+    let ms = t.elapsed().as_millis();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut subs = Vec::new();
+    while Instant::now() < deadline && subs.is_empty() {
+        if let (Some(VideoEvent::Tracks(t)), _) =
+            wait_for(&rx, 10, |e| matches!(e, VideoEvent::Tracks(_)))
+        {
+            subs = t
+                .into_iter()
+                .filter(|t| t.kind == TrackKind::Subtitle)
+                .collect::<Vec<_>>();
+        }
+    }
+    assert_eq!(subs.len(), mpv::video::MAX_SUBTITLES, "capped");
+    eprintln!("loaded with 1000 subtitles beside it in {ms} ms");
+    assert!(ms < 1500, "{ms} ms");
+    engine.shutdown();
+}
+
+/// Breaker 11 (Windows): a name mpv cannot take losslessly (an unpaired UTF-16 surrogate) still
+/// reports its failure under the caller's own path, so the Player shows the error card instead
+/// of waiting for an event that names another path.
+#[cfg(windows)]
+#[test]
+fn breaker11_a_lossy_windows_name_fails_under_its_own_path() {
+    use std::os::windows::ffi::OsStringExt;
+    let _one = serial();
+    let Some((engine, rx)) = engine() else {
+        return;
+    };
+    let dir = support::temp_dir("video-lossy");
+    let mut name: Vec<u16> = "film".encode_utf16().collect();
+    name.push(0xD800); // unpaired
+    name.extend(".y4m".encode_utf16());
+    let file = dir.join(std::ffi::OsString::from_wide(&name));
+    support::y4m_clip(&file, 64, 36, 25, 0.5);
+    engine.load(&file, 0.0, false);
+    let (event, seen) = wait_for(&rx, 10, |e| {
+        matches!(e, VideoEvent::Failed { .. } | VideoEvent::Loaded { .. })
+    });
+    match event {
+        Some(VideoEvent::Failed { path, .. } | VideoEvent::Loaded { path, .. }) => {
+            assert_eq!(path, file)
+        }
+        other => panic!("{other:?} {seen:?}"),
+    }
+    engine.shutdown();
+}
+
+/// Breaker 8 (re-review: through `VideoMpv::new` itself): with `MAX_LIVE` engines alive a new
+/// one waits, and is made once an older one is freed by its reaper.
+#[test]
+fn breaker8_a_new_engine_waits_for_a_closing_one() {
+    let _one = serial();
+    let Some((a, _rx_a)) = engine() else {
+        return;
+    };
+    assert_eq!(mpv::video::MAX_LIVE, 2);
+    let (b, _rx_b) = engine().unwrap();
+    let (to, made) = mpsc::channel();
+    let third = std::thread::spawn(move || {
+        let e = engine().map(|(e, _)| e);
+        let _ = to.send(());
+        e
+    });
+    assert!(
+        made.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a third engine waits while two are alive"
+    );
+    drop(a); // its reaper frees it
+    assert!(
+        made.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "made once one was freed"
+    );
+    third.join().unwrap().unwrap().shutdown();
+    b.shutdown();
+}
